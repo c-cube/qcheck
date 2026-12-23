@@ -96,6 +96,7 @@ module Env = struct
       - the list of recursive types during the derivation
       - the list of types to derive (i.e. mutual types)
       - the current type to derive
+      - the generator names of the current type parameters
 
       It also contains the current version of QCheck we derive  *)
   type env = {
@@ -103,9 +104,17 @@ module Env = struct
       rec_types : string list;
       curr_types : string list;
       curr_type : string;
+      tyvars : (string * string) list;
     }
 
   let is_rec env x = List.mem x env.rec_types
+
+  (** [tyvar_name env s] is the name of the generator bound for the type
+      parameter ['s] *)
+  let tyvar_name env s =
+    match List.assoc_opt s env.tyvars with
+    | Some n -> n
+    | None -> name s
 
   let get_version env = env.version
 end
@@ -358,7 +367,7 @@ let rec gen_from_type ~loc ~env typ =
           let args = List.map (gen_from_type ~loc ~env) args in
           gen_longident ~loc ~env ty args
       | { ptyp_desc = Ptyp_var s; _ } ->
-          gen_longident ~loc ~env (Lident s) []
+          Ast_builder.Default.evar ~loc (Env.tyvar_name env s)
       | { ptyp_desc = Ptyp_variant (rws, _, _); _ } ->
           gen_from_variant ~loc ~env rws
       | { ptyp_desc = Ptyp_arrow (_, left, right); _ } ->
@@ -444,6 +453,42 @@ and gen_from_arrow ~loc ~env left right =
   let left = observable left in
   fun_nary ~loc left right gen
 
+(** [type_constr_names td] lists the unqualified type constructors that
+    appear in [td] *)
+let type_constr_names td =
+  let collect = object
+    inherit [string list] Ast_traverse.fold as super
+    method! core_type typ acc =
+      let acc =
+        match typ.ptyp_desc with
+        | Ptyp_constr ({ txt = Lident s; _ }, _) -> s :: acc
+        | _ -> acc
+      in
+      super#core_type typ acc
+  end in
+  collect#type_declaration td []
+
+(** [tyvar_names env td tyvars] chooses the generator names of the type
+    parameters [tyvars] of [td].
+
+    The parameter ['a] is usually bound to [gen_a], but this name is already
+    used for the type [a]. When [td] refers to such a type, as in
+    [type 'a t = 'a * a], the parameter gets a fresh name. *)
+let tyvar_names env td tyvars =
+  let types = type_constr_names td @ env.Env.curr_types in
+  let taken =
+    List.map name types @ List.map (name ~sized:true) types
+  in
+  let defaults = List.map name tyvars in
+  let rec fresh n =
+    if List.mem n taken || List.mem n defaults then fresh (n ^ "'") else n
+  in
+  List.map
+    (fun s ->
+      let n = name s in
+      (s, if List.mem n taken then fresh (n ^ "'") else n))
+    tyvars
+
 (** [gen_from_type_declaration loc td] creates a generator from the type declaration.
 
     It returns either `Recursive or `Normal.
@@ -461,13 +506,21 @@ let gen_from_type_declaration ~loc ~env td =
   let ty = env.Env.curr_type in
   let is_rec = Env.is_rec env ty in
 
-  let args =
+  let tyvars =
     List.map
       (fun (typ, _) ->
         match typ.ptyp_desc with
-        | Ptyp_var s -> (pat ~loc s, name s |> A.evar)
+        | Ptyp_var s -> s
         | _ -> assert false)
       td.ptype_params
+  in
+  let env = { env with Env.tyvars = tyvar_names env td tyvars } in
+  let args =
+    List.map
+      (fun s ->
+        let n = Env.tyvar_name env s in
+        (A.pvar n, A.evar n))
+      tyvars
   in
   let (args_pat, args_expr) = List.split args in
 
@@ -540,14 +593,14 @@ let derive_gens ~version ~loc (xs : rec_flag * type_declaration list) : structur
   match xs with
   | (_, [ x ]) ->
      let typ_name = x.ptype_name.txt in
-     let env = Env.{ curr_type = typ_name; rec_types = []; curr_types = [typ_name]; version } in
+     let env = Env.{ curr_type = typ_name; rec_types = []; curr_types = [typ_name]; tyvars = []; version } in
      let env = add_if_rec env x typ_name in
      (match gen_from_type_declaration ~loc ~env x with
       | `Recursive (gen_sized, gen) -> [gen_sized; gen]
       | `Normal gen -> [gen])
   | _, xs ->
      let typ_names = List.map (fun x -> x.ptype_name.txt) xs in
-     let env = Env.{ curr_type = ""; rec_types = typ_names; curr_types = typ_names; version } in
+     let env = Env.{ curr_type = ""; rec_types = typ_names; curr_types = typ_names; tyvars = []; version } in
      let gens =
        List.map (fun x ->
            let env = { env with curr_type = x.ptype_name.txt }in

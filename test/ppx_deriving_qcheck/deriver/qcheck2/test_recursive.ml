@@ -70,9 +70,27 @@ let test_length =
   |>
     QCheck_alcotest.to_alcotest
 
+(* The type parameter ['chain] and the type [chain] both used to get the
+   generator [gen_chain] (#399) *)
+type 'chain chain = End | Link of 'chain * 'chain chain
+[@@deriving qcheck2]
+
+let rec chain_to_list = function
+  | End -> []
+  | Link (x, xs) -> x :: chain_to_list xs
+
+let test_chain =
+  Test.make
+    ~name:"forall c in gen_chain (pure 7): all elements are 7"
+    (gen_chain (Gen.pure 7))
+    (fun c -> List.for_all (( = ) 7) (chain_to_list c))
+  |>
+    QCheck_alcotest.to_alcotest
+
 let () = Alcotest.run "Test_Recursive"
            [("Recursive",
              Alcotest.[
                  test_case "test_tree_ref" `Quick test_tree_ref;
-                 test_leaf
+                 test_leaf;
+                 test_chain
              ])]

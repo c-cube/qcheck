@@ -245,6 +245,57 @@ let test_alpha () =
   in
   check_eq ~expected ~actual "deriving alpha"
 
+let test_alpha_clash () =
+  let expected =
+    [
+      [%stri
+        let gen_s gen_foo' =
+          QCheck.Gen.map
+            (fun (gen0, gen1) -> (gen0, gen1))
+            (QCheck.Gen.pair gen_foo' gen_foo)];
+      [%stri let arb_s gen_foo' = QCheck.make @@ (gen_s gen_foo')];
+    ]
+  in
+  let actual = f @@ extract [%stri type 'foo s = 'foo * foo] in
+  check_eq ~expected ~actual "deriving alpha clashing with a type name"
+
+let test_alpha_clash_rec () =
+  let expected =
+    [
+      [%stri
+       let rec gen_tree_sized gen_tree' n =
+         match n with
+         | 0 -> QCheck.Gen.pure Leaf
+         | _ ->
+            QCheck.Gen.oneof_weighted
+              [
+                (1, QCheck.Gen.pure Leaf);
+                ( 1,
+                  QCheck.Gen.map
+                    (fun (gen0, gen1, gen2) -> Node (gen0, gen1, gen2))
+                    (QCheck.Gen.triple
+                       gen_tree'
+                       ((gen_tree_sized gen_tree') (n / 2))
+                       ((gen_tree_sized gen_tree') (n / 2))) );
+              ]
+      ];
+      [%stri
+       let gen_tree gen_tree' = QCheck.Gen.sized (gen_tree_sized gen_tree')
+      ];
+      [%stri let arb_tree_sized gen_tree' n = QCheck.make @@ ((gen_tree_sized gen_tree') n)];
+      [%stri let arb_tree gen_tree' = QCheck.make @@ (gen_tree gen_tree')];
+    ]
+  in
+  let actual =
+    f
+    @@ extract
+         [%stri
+           type 'tree tree =
+             | Leaf
+             | Node of 'tree * 'tree tree * 'tree tree]
+  in
+  check_eq ~expected ~actual "deriving alpha clashing with the recursive type"
+
 let test_equal () =
   let expected =
     [
@@ -933,6 +984,8 @@ let () =
             test_case "deriving tree like" `Quick test_tree;
             test_case "deriving expr like" `Quick test_expr;
             test_case "deriving alpha" `Quick test_alpha;
+            test_case "deriving alpha clash" `Quick test_alpha_clash;
+            test_case "deriving alpha clash rec" `Quick test_alpha_clash_rec;
             test_case "deriving variant" `Quick test_variant;
             test_case "deriving weight constructors" `Quick test_weight_konstrs;
             test_case "deriving forest" `Quick test_forest;
