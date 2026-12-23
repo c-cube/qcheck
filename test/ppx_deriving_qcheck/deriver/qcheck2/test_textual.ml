@@ -197,6 +197,54 @@ let test_alpha () =
   in
   check_eq ~expected ~actual "deriving alpha"
 
+let test_alpha_clash () =
+  let expected =
+    [
+      [%stri
+        let gen_s gen_foo' =
+          QCheck2.Gen.map
+            (fun (gen0, gen1) -> (gen0, gen1))
+            (QCheck2.Gen.pair gen_foo' gen_foo)];
+    ]
+  in
+  let actual = f @@ extract [%stri type 'foo s = 'foo * foo] in
+  check_eq ~expected ~actual "deriving alpha clashing with a type name"
+
+let test_alpha_clash_rec () =
+  let expected =
+    [
+      [%stri
+       let rec gen_tree_sized gen_tree' n =
+         match n with
+         | 0 -> QCheck2.Gen.pure Leaf
+         | _ ->
+            QCheck2.Gen.oneof_weighted
+              [
+                (1, QCheck2.Gen.pure Leaf);
+                ( 1,
+                  QCheck2.Gen.map
+                    (fun (gen0, gen1, gen2) -> Node (gen0, gen1, gen2))
+                    (QCheck2.Gen.triple
+                       gen_tree'
+                       ((gen_tree_sized gen_tree') (n / 2))
+                       ((gen_tree_sized gen_tree') (n / 2))) );
+              ]
+      ];
+      [%stri
+       let gen_tree gen_tree' = QCheck2.Gen.sized (gen_tree_sized gen_tree')
+      ];
+    ]
+  in
+  let actual =
+    f
+    @@ extract
+         [%stri
+           type 'tree tree =
+             | Leaf
+             | Node of 'tree * 'tree tree * 'tree tree]
+  in
+  check_eq ~expected ~actual "deriving alpha clashing with the recursive type"
+
 let test_equal () =
   let expected =
     [
@@ -758,6 +806,8 @@ let () =
             test_case "deriving tree like" `Quick test_tree;
             test_case "deriving expr like" `Quick test_expr;
             test_case "deriving alpha" `Quick test_alpha;
+            test_case "deriving alpha clash" `Quick test_alpha_clash;
+            test_case "deriving alpha clash rec" `Quick test_alpha_clash_rec;
             test_case "deriving variant" `Quick test_variant;
             test_case "deriving weight constructors" `Quick test_weight_konstrs;
             test_case "deriving forest" `Quick test_forest;

@@ -90,7 +90,19 @@ let test_tup8 =
     (make gen_tup8)
     (fun x -> x = ('a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'))
 
+(* The type parameter ['a] and the type [a] both used to get the
+   generator [gen_a] (#399) *)
+type 'a with_a = 'a * a
+[@@deriving qcheck]
+
+let test_with_a =
+  Test.make ~count:10
+    ~name:"forall x in ('z', 'a'): x = ('z', 'a')"
+    (make (gen_with_a (Gen.pure 'z')))
+    (fun x -> x = ('z', 'a'))
+
 let tests = [
+    test_with_a;
     test_tup2;
     test_tup3;
     test_tup4;

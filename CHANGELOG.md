@@ -58,6 +58,9 @@
 - Add a documentation warning about the precedence of `==>` to `QCheck` and `QCheck2`
 - Remove 32-bit support from QCheck's internal test suite. The libraries
   themselves are expected to continue running on 32-bit platforms.
+- Fix #399: `ppx_deriving_qcheck` gave the same generator name to a type
+  parameter and a type of the same name, e.g. `'foo` and `foo` in
+  `type 'foo s = 'foo * foo`
 
 
 ## 0.91 (2025-12-21)
